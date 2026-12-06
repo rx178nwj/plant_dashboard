@@ -7,7 +7,10 @@
 
     <div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
         <h1 class="h2">Dashboard</h1>
-        <div class="d-flex align-items-center">
+        <div class="d-flex align-items-center gap-2">
+            <a href="{{ url_for('dashboard.bulk_observation') }}" class="btn btn-outline-primary btn-sm">
+                <i class="bi bi-journal-check"></i> 一括入力
+            </a>
             <label for="dashboard-date-picker" class="col-form-label me-2">Date:</label>
             <input type="date" id="dashboard-date-picker" class="form-control" style="width: auto;" value="{{ selected_date }}">
         </div>

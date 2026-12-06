@@ -624,6 +624,91 @@ def api_all_observations():
     return jsonify({'success': True, 'observations': result})
 
 
+@dashboard_bp.route('/bulk-observation')
+@requires_auth
+def bulk_observation():
+    """一括観察記録入力ページ"""
+    conn = dm.get_db_connection()
+    plants = conn.execute("""
+        SELECT
+            mp.managed_plant_id,
+            mp.plant_name,
+            p.genus,
+            p.species,
+            COALESCE(mp.image_url, p.image_url) as display_image_url
+        FROM managed_plants mp
+        LEFT JOIN plants p ON mp.library_plant_id = p.plant_id
+        ORDER BY mp.plant_name
+    """).fetchall()
+    conn.close()
+    today_str = date.today().isoformat()
+    return render_template('bulk_observation.html',
+                           plants=[dict(p) for p in plants],
+                           today_date=today_str,
+                           active_page='dashboard')
+
+
+@dashboard_bp.route('/api/observations/bulk', methods=['POST'])
+@requires_auth
+def api_observations_bulk():
+    """複数植物の観察記録を一括保存する"""
+    data = request.json
+    if not data:
+        return jsonify({'success': False, 'message': 'データがありません。'}), 400
+
+    observed_at = data.get('observed_at') or date.today().isoformat()
+    plants = data.get('plants', [])
+
+    if not plants:
+        return jsonify({'success': False, 'message': '保存する記録がありません。'}), 400
+
+    conn = dm.get_db_connection()
+    saved_count = 0
+    try:
+        for plant_record in plants:
+            managed_plant_id = plant_record.get('managed_plant_id')
+            if not managed_plant_id:
+                continue
+
+            # 少なくとも1つのフラグがtrueの場合のみ保存
+            fields = ['watered', 'fertilized', 'repotted', 'pruned',
+                      'event_new_bud', 'event_leaves_dropped', 'event_flower_stem',
+                      'event_flowering', 'event_offset_pup']
+            if not any(plant_record.get(f) for f in fields):
+                continue
+
+            conn.execute("""
+                INSERT INTO plant_observations
+                    (managed_plant_id, observed_at,
+                     event_new_bud, event_leaves_dropped, event_flower_stem,
+                     event_flowering, event_offset_pup,
+                     watered, fertilized, repotted, pruned,
+                     pest_detected, notes, observation_images)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, '[]')
+            """, (
+                managed_plant_id,
+                observed_at,
+                1 if plant_record.get('event_new_bud') else 0,
+                1 if plant_record.get('event_leaves_dropped') else 0,
+                1 if plant_record.get('event_flower_stem') else 0,
+                1 if plant_record.get('event_flowering') else 0,
+                1 if plant_record.get('event_offset_pup') else 0,
+                1 if plant_record.get('watered') else 0,
+                1 if plant_record.get('fertilized') else 0,
+                1 if plant_record.get('repotted') else 0,
+                1 if plant_record.get('pruned') else 0,
+            ))
+            saved_count += 1
+
+        conn.commit()
+        return jsonify({'success': True, 'saved_count': saved_count})
+    except Exception as e:
+        logger.error(f"Bulk observation save error: {e}")
+        return jsonify({'success': False, 'message': str(e)}), 500
+    finally:
+        conn.close()
+
+
 @dashboard_bp.route('/stream')
 @requires_auth
 def stream():
