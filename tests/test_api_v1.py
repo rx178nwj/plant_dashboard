@@ -297,3 +297,26 @@ def test_existing_web_observation_api_still_works(client):
     res = client.get('/api/plants/p1/observations?year=2026&month=12', auth=('admin', 'plant'))
     assert res.status_code == 200
     assert len(res.get_json()['observations']) == 2
+
+
+# --- 性能（インデックス） ---
+
+def test_sensor_data_queries_use_index(app):
+    """最新値と期間の取得が sensor_data 全体を読まず、インデックスを使うこと。"""
+    conn = database.get_db_connection()
+    try:
+        names = [r['name'] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sensor_data'")]
+        assert 'idx_sensor_data_device_timestamp' in names
+
+        queries = [
+            ("SELECT * FROM sensor_data WHERE device_id = ? AND timestamp <= ? ORDER BY timestamp DESC LIMIT 1",
+             ('soil1', '2026-12-10 23:59:59')),
+            ("SELECT * FROM sensor_data WHERE device_id = ? AND timestamp BETWEEN ? AND ? ORDER BY timestamp ASC",
+             ('soil1', '2026-12-10 00:00:00', '2026-12-10 23:59:59')),
+        ]
+        for sql, params in queries:
+            plan = ' '.join(row['detail'] for row in conn.execute('EXPLAIN QUERY PLAN ' + sql, params))
+            assert 'USING INDEX idx_sensor_data_device_timestamp' in plan, plan
+    finally:
+        conn.close()
