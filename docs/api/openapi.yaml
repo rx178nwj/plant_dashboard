@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Plant Dashboard API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     plant_dashboard（Raspberry Pi 5 で稼働）のモバイルアプリ向け API。
     Android アプリ（plant_dashboard_android）は `/api/v1` 配下だけを使う。既存の `/api/*` は Web 画面用。
@@ -38,6 +38,7 @@ tags:
   - name: sensors
   - name: observations
   - name: ai
+  - name: alerts
 
 paths:
   /meta:
@@ -52,6 +53,39 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /alerts:
+    get:
+      tags: [alerts]
+      operationId: listAlerts
+      summary: いま出ている植物の警告
+      description: |
+        すべての管理植物について、いまの状態から警告を判定して返す（v1.1.0 で追加。`features` に `alerts` があれば使える）。
+        アプリはこれを定期的に問い合わせ、まだ通知していない `alert_id` だけを通知する。
+
+        判定（しきい値はサーバーの設定 `API_ALERT_*` で変えられる）:
+        - `lethal_high` / `lethal_low`（critical）: 割り当てたセンサーの最新の気温が、ライブラリの致死温度を超えている。
+          または、今日の日次分析で致死温度を超えたと判定された。
+        - `soil_dry`（warning）: 直近（今日か昨日）の日次分析で、土の状態が `dry`。
+        - `sensor_stale`（warning）: 割り当てたセンサーの最新の測定から、一定時間（既定 3 時間）以上たっている。
+        - `battery_low`（warning）: センサーの電池が一定値（既定 20%）未満。
+        並び順は、`critical` が先、同じ重さなら `plant_name` の昇順。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generated_at, alerts]
+                properties:
+                  generated_at:
+                    type: string
+                    format: date-time
+                  alerts:
+                    type: array
+                    items: { $ref: '#/components/schemas/Alert' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /plants:
@@ -388,7 +422,7 @@ components:
         api_version:
           type: string
           description: セマンティックバージョン。メジャー番号が API のバージョン（v1）に対応する。
-          example: 1.0.0
+          example: 1.1.0
         server_time:
           type: string
           format: date-time
@@ -401,8 +435,56 @@ components:
           description: このサーバーで使える機能。アプリは機能ごとに画面の表示を切り替える。
           items:
             type: string
-            x-extensible-enum: [observations, observation_parse, sensor_history, daily_analysis]
-          example: [observations, observation_parse, sensor_history, daily_analysis]
+            x-extensible-enum: [observations, observation_parse, sensor_history, daily_analysis, alerts]
+          example: [observations, observation_parse, sensor_history, daily_analysis, alerts]
+
+    AlertType:
+      type: string
+      description: 警告の種類
+      x-extensible-enum: [lethal_high, lethal_low, soil_dry, sensor_stale, battery_low]
+      example: lethal_high
+
+    AlertSeverity:
+      type: string
+      description: 警告の重さ。`critical` は植物が枯れるおそれがあるもの。
+      x-extensible-enum: [critical, warning]
+      example: critical
+
+    Alert:
+      type: object
+      required: [alert_id, plant_id, plant_name, type, severity, message, value, threshold, measured_at, device_id]
+      properties:
+        alert_id:
+          type: string
+          description: |
+            警告の ID。「植物 + 種類（+ センサー）」で決まり、同じ状態が続くあいだは変わらない。
+            アプリはこの ID で、同じ警告を何度も通知しないようにする。
+          example: mp_048a2d96:lethal_high
+        plant_id: { type: string }
+        plant_name: { type: string }
+        type: { $ref: '#/components/schemas/AlertType' }
+        severity: { $ref: '#/components/schemas/AlertSeverity' }
+        message:
+          type: string
+          description: 通知にそのまま出せる説明（日本語）
+          example: 「アガベ B&B」の気温が 41.2℃ で、致死温度（40℃）を上回っています。
+        value:
+          type: number
+          nullable: true
+          description: 判定に使った値（気温の ℃、電池の % など）
+        threshold:
+          type: number
+          nullable: true
+          description: 判定に使ったしきい値
+        measured_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 判定に使った測定の時刻
+        device_id:
+          type: string
+          nullable: true
+          description: センサーに関する警告（`sensor_stale`、`battery_low`）のときのセンサー
 
     GrowthPeriod:
       type: string
