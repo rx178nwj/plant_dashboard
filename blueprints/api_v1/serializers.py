@@ -95,6 +95,15 @@ def analysis_snapshot(row):
     }
 
 
+def device_role(device_type):
+    """devices.device_type を API の役割にする。植物に割り当てられない種類なら None。"""
+    if device_type == 'plant_sensor':
+        return 'soil_sensor'
+    if device_type and device_type.startswith('switchbot_'):
+        return 'environment_sensor'
+    return None
+
+
 def library(row):
     row = dict(row)
     if not row.get('library_plant_id'):

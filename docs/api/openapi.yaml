@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Plant Dashboard API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     plant_dashboard（Raspberry Pi 5 で稼働）のモバイルアプリ向け API。
     Android アプリ（plant_dashboard_android）は `/api/v1` 配下だけを使う。既存の `/api/*` は Web 画面用。
@@ -39,6 +39,7 @@ tags:
   - name: observations
   - name: ai
   - name: alerts
+  - name: devices
 
 paths:
   /meta:
@@ -108,6 +109,82 @@ paths:
                   plants:
                     type: array
                     items: { $ref: '#/components/schemas/PlantSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [plants]
+      operationId: createPlant
+      summary: 管理する植物を追加する（写真は1枚まで）
+      description: |
+        v1.2.0 で追加。`features` に `plant_create` があれば使える。
+        植物の ID はサーバーが `client_request_id` から決める。同じ `client_request_id` で2回目以降に
+        届いたリクエストは新しく作らず、最初に作った植物を `200` で返す（初回は `201`。2回目の内容は使わない）。
+        ライブラリの植物とセンサーは、`listLibraryPlants` と `listDevices` で選ぶ。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/PlantCreateForm' }
+            encoding:
+              image:
+                contentType: image/jpeg, image/png
+      responses:
+        '200':
+          description: 同じ `client_request_id` の植物がすでにあった
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlantDetail' }
+        '201':
+          description: 作った
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlantDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+
+  /library-plants:
+    get:
+      tags: [plants]
+      operationId: listLibraryPlants
+      summary: 植物ライブラリ（`plants` テーブル）の一覧
+      description: |
+        v1.2.0 で追加。植物を追加するときに種類を選ぶために使う。並び順は属・種・品種の昇順。
+        ライブラリへの登録は Web 画面で行う。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [library_plants]
+                properties:
+                  library_plants:
+                    type: array
+                    items: { $ref: '#/components/schemas/LibraryPlant' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /devices:
+    get:
+      tags: [devices]
+      operationId: listDevices
+      summary: 植物に割り当てられるセンサーの一覧
+      description: |
+        v1.2.0 で追加。土壌センサー（`plant_sensor`）と環境センサー（SwitchBot）を返す。
+        それ以外の種類のデバイスは返さない。並び順は `device_name` の昇順。
+        1つのセンサーを複数の植物に割り当ててもよい（同じ棚の植物で環境センサーを共有する など）。
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: array
+                    items: { $ref: '#/components/schemas/Device' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /plants/{plant_id}:
@@ -422,7 +499,7 @@ components:
         api_version:
           type: string
           description: セマンティックバージョン。メジャー番号が API のバージョン（v1）に対応する。
-          example: 1.1.0
+          example: 1.2.0
         server_time:
           type: string
           format: date-time
@@ -435,8 +512,8 @@ components:
           description: このサーバーで使える機能。アプリは機能ごとに画面の表示を切り替える。
           items:
             type: string
-            x-extensible-enum: [observations, observation_parse, sensor_history, daily_analysis, alerts]
-          example: [observations, observation_parse, sensor_history, daily_analysis, alerts]
+            x-extensible-enum: [observations, observation_parse, sensor_history, daily_analysis, alerts, plant_create]
+          example: [observations, observation_parse, sensor_history, daily_analysis, alerts, plant_create]
 
     AlertType:
       type: string
@@ -629,6 +706,55 @@ components:
           x-extensible-enum: [connected, disconnected, error]
         battery_level: { type: integer, nullable: true }
         last_seen: { type: string, format: date-time, nullable: true }
+
+    Device:
+      type: object
+      required: [device_id, role, assigned_plant_ids]
+      properties:
+        device_id: { type: string }
+        role:
+          type: string
+          description: 植物に割り当てるときの役割。`soil_sensor` は `soil_sensor_id`、`environment_sensor` は `environment_sensor_id` に指定する。
+          x-extensible-enum: [soil_sensor, environment_sensor]
+        device_name: { type: string, nullable: true }
+        connection_status:
+          type: string
+          nullable: true
+          x-extensible-enum: [connected, disconnected, error]
+        battery_level: { type: integer, nullable: true }
+        last_seen: { type: string, format: date-time, nullable: true }
+        assigned_plant_ids:
+          type: array
+          description: このセンサーを割り当てている植物の ID
+          items: { type: string }
+
+    PlantCreateForm:
+      type: object
+      required: [client_request_id, name]
+      description: multipart/form-data で送る。空の文字列は省略と同じに扱う。
+      properties:
+        client_request_id:
+          type: string
+          format: uuid
+          description: アプリが追加の操作ごとに作る ID。再送しても植物が二重にならないようにする。
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 植物の名前（DB の `plant_name`）。前後の空白は取り除く。
+        library_plant_id:
+          type: string
+          description: ライブラリの植物（`listLibraryPlants`）。省略するとライブラリに結び付けない（しきい値は `null`）。
+        soil_sensor_id:
+          type: string
+          description: 土壌センサー（`role` が `soil_sensor` のデバイス）
+        environment_sensor_id:
+          type: string
+          description: 環境センサー（`role` が `environment_sensor` のデバイス）
+        image:
+          type: string
+          format: binary
+          description: 植物の写真（JPEG / PNG、1枚）。アプリで長辺 2048px 程度に縮小してから送る。省略するとライブラリの画像を使う。
 
     PlantDetail:
       allOf:
