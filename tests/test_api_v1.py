@@ -25,6 +25,7 @@ def app(tmp_path, monkeypatch):
         API_TOKEN=TOKEN,
         ANTHROPIC_API_KEY='dummy',
         OBSERVATION_IMAGE_FOLDER=str(tmp_path / 'obs_images'),
+        UPLOAD_FOLDER=str(tmp_path / 'plant_images'),
     )
     _seed()
     return app
@@ -47,7 +48,8 @@ def _seed():
     conn.execute("""
         INSERT INTO devices (device_id, device_name, mac_address, battery_level, connection_status, device_type, last_seen)
         VALUES ('soil1', 'Soil Sensor', 'AA:BB', 80, 'connected', 'plant_sensor', '2026-12-10 12:00:00'),
-               ('env1', 'SwitchBot', 'CC:DD', 60, 'connected', 'switchbot_meter', '2026-12-10 12:00:00')
+               ('env1', 'SwitchBot', 'CC:DD', 60, 'connected', 'switchbot_meter', '2026-12-10 12:00:00'),
+               ('other1', 'Hub', 'EE:FF', NULL, 'disconnected', 'unknown_type', NULL)
     """)
     conn.execute("""
         INSERT INTO managed_plants (managed_plant_id, plant_name, library_plant_id,
@@ -412,3 +414,94 @@ def test_alerts_battery_low(client, monkeypatch):
 
 def test_alerts_requires_token(client):
     assert client.get('/api/v1/alerts').status_code == 401
+
+
+# --- 植物の追加（v1.2.0） ---
+
+def _post_plant(client, request_id, **fields):
+    data = {'client_request_id': request_id, 'name': '新しいアガベ', **fields}
+    return client.post('/api/v1/plants', headers=AUTH, data=data, content_type='multipart/form-data')
+
+
+def test_meta_lists_plant_create_feature(client):
+    body = client.get('/api/v1/meta', headers=AUTH).get_json()
+    assert body['api_version'] == '1.2.0'
+    assert 'plant_create' in body['features']
+
+
+def test_list_library_plants(client):
+    body = client.get('/api/v1/library-plants', headers=AUTH).get_json()
+    assert body['library_plants'] == [{
+        'library_plant_id': 'lib1', 'genus': 'Agave', 'species': 'titanota', 'variety': None,
+        'origin_country': None, 'origin_region': None, 'image_url': '/static/lib.jpg',
+    }]
+
+
+def test_list_devices_with_roles_and_assignments(client):
+    devices = client.get('/api/v1/devices', headers=AUTH).get_json()['devices']
+    by_id = {d['device_id']: d for d in devices}
+    assert set(by_id) == {'soil1', 'env1'}  # 割り当てられない種類は返さない
+    assert by_id['soil1']['role'] == 'soil_sensor'
+    assert by_id['soil1']['assigned_plant_ids'] == ['p1']
+    assert by_id['soil1']['last_seen'] == '2026-12-10T12:00:00+09:00'
+    assert by_id['env1']['role'] == 'environment_sensor'
+    assert sorted(by_id['env1']['assigned_plant_ids']) == ['p1', 'p2']
+
+
+def test_create_plant_with_image_is_idempotent(app, client):
+    request_id = str(uuid.uuid4())
+    res = _post_plant(client, request_id, library_plant_id='lib1', soil_sensor_id='soil1',
+                      environment_sensor_id='env1', image=(io.BytesIO(b'fake-jpeg'), 'pot.jpg'))
+    assert res.status_code == 201
+    created = res.get_json()
+    assert created['name'] == '新しいアガベ'
+    assert created['library']['genus'] == 'Agave'
+    assert created['image_url'].startswith('/static/uploads/plant_images/plant_')
+    assert [d['role'] for d in created['devices']] == ['soil_sensor', 'environment_sensor']
+    assert created['thresholds']['lethal_temp_high'] == 45
+    saved_name = created['image_url'].rsplit('/', 1)[-1]
+    assert os.path.exists(os.path.join(app.config['UPLOAD_FOLDER'], saved_name))
+
+    again = _post_plant(client, request_id, name='別の名前', image=(io.BytesIO(b'fake-jpeg'), 'pot.jpg'))
+    assert again.status_code == 200
+    assert again.get_json()['plant_id'] == created['plant_id']
+    assert again.get_json()['name'] == '新しいアガベ'
+    assert len(os.listdir(app.config['UPLOAD_FOLDER'])) == 1
+
+    plants = client.get('/api/v1/plants', headers=AUTH).get_json()['plants']
+    assert created['plant_id'] in [p['plant_id'] for p in plants]
+    assert client.get(f"/api/v1/plants/{created['plant_id']}", headers=AUTH).status_code == 200
+
+
+def test_create_plant_minimal(client):
+    res = _post_plant(client, str(uuid.uuid4()), name='  名前だけ  ')
+    assert res.status_code == 201
+    body = res.get_json()
+    assert body['name'] == '名前だけ'
+    assert body['library'] is None and body['image_url'] is None
+    assert body['devices'] == [] and body['latest_reading'] is None
+
+
+@pytest.mark.parametrize('extra, message_part', [
+    ({'client_request_id': 'not-a-uuid'}, 'client_request_id'),
+    ({'name': '   '}, 'name'),
+    ({'name': 'x' * 101}, '100 文字'),
+    ({'library_plant_id': 'nope'}, 'nope'),
+    ({'soil_sensor_id': 'nope'}, 'nope'),
+    ({'soil_sensor_id': 'env1'}, 'soil_sensor'),
+    ({'environment_sensor_id': 'soil1'}, 'environment_sensor'),
+    ({'image': (io.BytesIO(b'x'), 'a.exe')}, '画像形式'),
+    ({'image': [(io.BytesIO(b'x'), '1.jpg'), (io.BytesIO(b'x'), '2.jpg')]}, '1 枚'),
+])
+def test_create_plant_validation(app, client, extra, message_part):
+    fields = {'client_request_id': str(uuid.uuid4()), 'name': 'テスト', **extra}
+    res = client.post('/api/v1/plants', headers=AUTH, data=fields, content_type='multipart/form-data')
+    assert res.status_code == 400
+    assert message_part in res.get_json()['error']['message']
+    assert not os.path.exists(app.config['UPLOAD_FOLDER']) or not os.listdir(app.config['UPLOAD_FOLDER'])
+
+
+def test_create_plant_requires_token(client):
+    res = client.post('/api/v1/plants', data={'client_request_id': str(uuid.uuid4()), 'name': 'x'},
+                      content_type='multipart/form-data')
+    assert res.status_code == 401
