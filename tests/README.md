@@ -128,3 +128,14 @@ LIMIT 10;
 - `PlantMonitor_30_XXXX` 形式のデバイス → `data_version = 2`
 - `PlantMonitor_20_XXXX` 形式のデバイス → `data_version = 1`
 - その他のデバイス（SwitchBot等） → `data_version = 1`
+
+---
+
+## API v1 のテスト（pytest）
+
+`test_api_v1.py` はモバイルアプリ向け API（`/api/v1`）のテストです。一時ファイルの DB を使うので、本番の DB には触れません。Claude API も呼びません。
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests/test_api_v1.py
+```

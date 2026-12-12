@@ -167,6 +167,17 @@ def migrate_db_schema(cursor):
             )
         """)
 
+    # API v1: 再送しても二重登録しないための client_request_id（NULL は重複扱いしない）
+    cursor.execute("PRAGMA table_info(plant_observations)")
+    obs_cols = [row['name'] for row in cursor.fetchall()]
+    if 'client_request_id' not in obs_cols:
+        cursor.execute("ALTER TABLE plant_observations ADD COLUMN client_request_id TEXT")
+        logger.info("Added column 'client_request_id' to 'plant_observations' table.")
+    cursor.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_plant_observations_client_request_id "
+        "ON plant_observations(client_request_id)"
+    )
+
 
 def init_db():
     conn = get_db_connection()

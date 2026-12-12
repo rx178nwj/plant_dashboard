@@ -16,6 +16,7 @@ from blueprints.dashboard.routes import dashboard_bp
 from blueprints.devices.routes import devices_bp
 from blueprints.plants.routes import plants_bp
 from blueprints.management.routes import management_bp
+from blueprints.api_v1.routes import api_v1_bp
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ def create_app():
     app.register_blueprint(devices_bp)
     app.register_blueprint(plants_bp)
     app.register_blueprint(management_bp)
+    app.register_blueprint(api_v1_bp)
 
     @app.context_processor
     def inject_nav():

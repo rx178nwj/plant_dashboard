@@ -6,3 +6,4 @@ httpx==0.25.0
 Flask-WTF==1.1.1
 python-dotenv==0.21.1
 gevent==24.2.1
+anthropic==0.125.0
