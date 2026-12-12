@@ -11,6 +11,15 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 # 環境変数 'ANTHROPIC_API_KEY' から読み込む
 ANTHROPIC_API_KEY = os.environ.get('ANTHROPIC_API_KEY')
 
+# --- モバイルアプリ向け API (/api/v1) ---
+# Bearer トークン。未設定のときは /api/v1 へのリクエストをすべて拒否する。
+API_TOKEN = os.environ.get('API_TOKEN')
+# 観察メモの解析に使う Claude のモデル
+ANTHROPIC_OBSERVATION_MODEL = os.environ.get('ANTHROPIC_OBSERVATION_MODEL', 'claude-opus-5-5')
+# DB の日時はタイムゾーンなしの現地時刻（JST）で保存されている。API ではこのずれを付けて返す。
+API_TIMEZONE_NAME = os.environ.get('API_TIMEZONE_NAME', 'Asia/Tokyo')
+API_UTC_OFFSET_HOURS = float(os.environ.get('API_UTC_OFFSET_HOURS', '9'))
+
 # --- ログ設定 ---
 LOG_LEVEL = logging.INFO # loggingモジュールの定数を使用
 LOG_FILE_PATH = os.path.join(BASE_DIR, 'logs', 'plant_dashboard.log')
@@ -32,6 +41,7 @@ BASIC_AUTH_FORCE = True # アプリ全体でBasic認証を有効にする
 
 # 画像アップロード設定
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'static', 'uploads', 'plant_images')
+OBSERVATION_IMAGE_FOLDER = os.path.join(BASE_DIR, 'static', 'uploads', 'observation_images')
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif'}
 MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16MB
 
