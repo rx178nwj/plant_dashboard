@@ -12,14 +12,15 @@ from werkzeug.exceptions import HTTPException
 import device_manager as dm
 
 from . import ai
+from . import alerts as alert_rules
 from . import serializers as s
 from .auth import check_bearer_token
 from .errors import ApiError, bad_request, error_response, not_found
 
 logger = logging.getLogger(__name__)
 
-API_VERSION = '1.0.0'
-FEATURES = ['observations', 'observation_parse', 'sensor_history', 'daily_analysis']
+API_VERSION = '1.1.0'
+FEATURES = ['observations', 'observation_parse', 'sensor_history', 'daily_analysis', 'alerts']
 MAX_OBSERVATION_IMAGES = 3
 MAX_NOTES_LENGTH = 4000
 MAX_PARSE_TEXT_LENGTH = 2000
@@ -172,6 +173,20 @@ def list_plants():
     finally:
         conn.close()
     return jsonify({'plants': plants})
+
+
+@api_v1_bp.route('/alerts', methods=['GET'])
+def list_alerts():
+    """いま出ている警告。判定は alerts.py。"""
+    now = s.now_local()
+    conn = dm.get_db_connection()
+    try:
+        rows = conn.execute(_PLANT_SELECT + " ORDER BY mp.plant_name").fetchall()
+        found = [a for r in rows for a in alert_rules.plant_alerts(conn, dict(r), now)]
+    finally:
+        conn.close()
+    found.sort(key=alert_rules.sort_key)
+    return jsonify({'generated_at': now.isoformat(timespec='seconds'), 'alerts': found})
 
 
 @api_v1_bp.route('/plants/<plant_id>', methods=['GET'])

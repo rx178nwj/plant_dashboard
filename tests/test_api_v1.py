@@ -320,3 +320,95 @@ def test_sensor_data_queries_use_index(app):
             assert 'USING INDEX idx_sensor_data_device_timestamp' in plan, plan
     finally:
         conn.close()
+
+
+# --- alerts ---
+
+def _set_now(monkeypatch, text):
+    """API の「今」を固定する（DB の時刻と同じく、+09:00 の現地時刻）。"""
+    from datetime import datetime, timedelta, timezone
+    from blueprints.api_v1 import serializers
+    fixed = datetime.fromisoformat(text).replace(tzinfo=timezone(timedelta(hours=9)))
+    monkeypatch.setattr(serializers, 'now_local', lambda: fixed)
+
+
+def _alerts(client):
+    res = client.get('/api/v1/alerts', headers=AUTH)
+    assert res.status_code == 200
+    return res.get_json()
+
+
+def _execute(sql, params=()):
+    conn = database.get_db_connection()
+    conn.execute(sql, params)
+    conn.commit()
+    conn.close()
+
+
+def test_meta_lists_alerts_feature(client):
+    assert 'alerts' in client.get('/api/v1/meta', headers=AUTH).get_json()['features']
+
+
+def test_alerts_soil_dry_only_when_sensors_are_fresh(client, monkeypatch):
+    _set_now(monkeypatch, '2026-12-10 21:30:00')
+    body = _alerts(client)
+    assert body['generated_at'] == '2026-12-10T21:30:00+09:00'
+    assert [a['alert_id'] for a in body['alerts']] == ['p1:soil_dry']
+    alert = body['alerts'][0]
+    assert alert['severity'] == 'warning'
+    assert alert['plant_name'] == 'アガベ'
+    assert '土が乾いて' in alert['message']
+    # 項目は値が無くても省略しない
+    assert alert['value'] is None and alert['device_id'] is None
+
+
+def test_alerts_sensor_stale(client, monkeypatch):
+    _set_now(monkeypatch, '2026-12-11 02:00:00')
+    ids = {a['alert_id']: a for a in _alerts(client)['alerts']}
+    assert 'p1:sensor_stale:soil1' in ids  # 20:00 から 6 時間
+    assert 'p1:sensor_stale:env1' in ids
+    assert 'p2:sensor_stale:env1' in ids
+    stale = ids['p1:sensor_stale:soil1']
+    assert '6 時間' in stale['message']
+    assert stale['measured_at'] == '2026-12-10T20:00:00+09:00'
+    # 昨日の分析の水切れは、まだ出す
+    assert 'p1:soil_dry' in ids
+
+
+def test_alerts_lethal_high_from_current_temperature(client, monkeypatch):
+    _execute("INSERT INTO sensor_data (device_id, timestamp, temperature) VALUES ('env1', '2026-12-10 21:20:00', 46.5)")
+    _set_now(monkeypatch, '2026-12-10 21:30:00')
+    alerts = _alerts(client)['alerts']
+    first = alerts[0]  # critical が先頭
+    assert first['alert_id'] == 'p1:lethal_high'
+    assert first['severity'] == 'critical'
+    assert first['value'] == 46.5 and first['threshold'] == 45
+    assert '46.5℃' in first['message'] and '45℃' in first['message']
+    # ライブラリが無い植物（p2）には致死温度の判定をしない
+    assert not any(a['plant_id'] == 'p2' for a in alerts)
+
+
+def test_alerts_lethal_from_todays_analysis(client, monkeypatch):
+    _execute("UPDATE daily_plant_analysis SET survival_limit_status = 'lethal_low' WHERE managed_plant_id = 'p1'")
+    _set_now(monkeypatch, '2026-12-10 21:30:00')
+    ids = {a['alert_id']: a for a in _alerts(client)['alerts']}
+    lethal = ids['p1:lethal_low']
+    assert lethal['severity'] == 'critical'
+    assert lethal['threshold'] == -2 and lethal['value'] is None
+    assert '今日' in lethal['message']
+    # 次の日になったら、前の日の分析の致死温度は出さない
+    _set_now(monkeypatch, '2026-12-11 00:10:00')
+    assert 'p1:lethal_low' not in {a['alert_id'] for a in _alerts(client)['alerts']}
+
+
+def test_alerts_battery_low(client, monkeypatch):
+    _execute("UPDATE devices SET battery_level = 12 WHERE device_id = 'soil1'")
+    _set_now(monkeypatch, '2026-12-10 21:30:00')
+    ids = {a['alert_id']: a for a in _alerts(client)['alerts']}
+    battery = ids['p1:battery_low:soil1']
+    assert battery['value'] == 12 and battery['threshold'] == 20
+    assert '12%' in battery['message']
+
+
+def test_alerts_requires_token(client):
+    assert client.get('/api/v1/alerts').status_code == 401

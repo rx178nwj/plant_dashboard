@@ -19,6 +19,10 @@ ANTHROPIC_OBSERVATION_MODEL = os.environ.get('ANTHROPIC_OBSERVATION_MODEL', 'cla
 # DB の日時はタイムゾーンなしの現地時刻（JST）で保存されている。API ではこのずれを付けて返す。
 API_TIMEZONE_NAME = os.environ.get('API_TIMEZONE_NAME', 'Asia/Tokyo')
 API_UTC_OFFSET_HOURS = float(os.environ.get('API_UTC_OFFSET_HOURS', '9'))
+# 警告（/api/v1/alerts）：この時間より長く測定値が届かなければ「センサーの途絶」
+API_ALERT_SENSOR_STALE_HOURS = float(os.environ.get('API_ALERT_SENSOR_STALE_HOURS', '3'))
+# 警告：センサーの電池がこの値（%）未満なら「電池の残量」
+API_ALERT_BATTERY_LOW_PERCENT = int(os.environ.get('API_ALERT_BATTERY_LOW_PERCENT', '20'))
 
 # --- ログ設定 ---
 LOG_LEVEL = logging.INFO # loggingモジュールの定数を使用
