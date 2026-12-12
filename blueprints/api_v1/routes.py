@@ -326,9 +326,10 @@ def get_sensor_history(plant_id):
                 rows = conn.execute(f"""
                     SELECT timestamp, {', '.join(s.READING_FIELDS)}
                     FROM sensor_data
-                    WHERE device_id = ? AND date(timestamp) = ?
+                    WHERE device_id = ? AND timestamp BETWEEN ? AND ?
                     ORDER BY timestamp ASC
-                """, (device_id, target_date.isoformat())).fetchall()
+                """, (device_id, f"{target_date.isoformat()} 00:00:00",
+                      f"{target_date.isoformat()} 23:59:59")).fetchall()
             else:
                 modifier, bucket = _AGGREGATES[period]
                 columns = [f"AVG({f}) AS {f}" for f in s.READING_FIELDS]

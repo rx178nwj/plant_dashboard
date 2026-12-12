@@ -178,6 +178,14 @@ def migrate_db_schema(cursor):
         "ON plant_observations(client_request_id)"
     )
 
+    # センサーごとの最新値・期間の取得を速くする。
+    # インデックスが無いと、植物1件ごとに sensor_data 全体（数十万行）を読むことになる。
+    # 既存の DB に初めて作るときは、行数に応じて数秒かかる（約 75 万行で約 3 秒）。
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sensor_data_device_timestamp "
+        "ON sensor_data(device_id, timestamp)"
+    )
+
 
 def init_db():
     conn = get_db_connection()
